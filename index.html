@@ -1,0 +1,1410 @@
+<!DOCTYPE html>
+<html lang="en">
+<!--
+  ============================================================================
+  EXECUTIVE TRAVEL PACKING COMPANION
+  ============================================================================
+  
+  A smart packing list generator for multi-city business travel.
+  
+  Features:
+  - Multi-destination itinerary builder with event tracking
+  - Smart quantity calculations based on trip specifics
+  - Cross-city outfit reuse logic (blazers, trousers) vs. fresh items (blouses, underwear)
+  - Laundry availability detection for certain cities
+  - Weight tracking with carry-on targets (22-28 lbs)
+  - Export to printable text file
+  - Interactive checklist with pack/unpack toggle
+  
+  Author: Built with Claude AI
+  License: MIT
+  
+  Usage:
+  1. Open this file in any modern browser
+  2. Click "+ Add Stop" to build your itinerary
+  3. Select city, dates, and number of each event type
+  4. Click "Generate Packing List" to see recommendations
+  5. Click items to mark as packed
+  6. Click "Export" to download a printable checklist
+  7. Click "Reset" to start planning a new trip
+  
+  ============================================================================
+-->
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="description" content="Smart packing list generator for executive business travel">
+  <title>Executive Travel Packing Companion</title>
+  
+  <!-- React 18 (Production) -->
+  <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+  <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+  
+  <!-- Babel for JSX transformation -->
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  
+  <style>
+    /* Reset & Base Styles */
+    *, *::before, *::after {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+    
+    body {
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+    }
+    
+    button {
+      cursor: pointer;
+      font-family: inherit;
+    }
+    
+    button:disabled {
+      opacity: 0.5;
+      cursor: not-allowed;
+    }
+    
+    select, input {
+      font-family: inherit;
+    }
+    
+    /* Custom Scrollbar */
+    ::-webkit-scrollbar {
+      width: 6px;
+    }
+    
+    ::-webkit-scrollbar-track {
+      background: rgba(15, 23, 42, 0.5);
+      border-radius: 3px;
+    }
+    
+    ::-webkit-scrollbar-thumb {
+      background: rgba(236, 72, 153, 0.5);
+      border-radius: 3px;
+    }
+    
+    ::-webkit-scrollbar-thumb:hover {
+      background: rgba(236, 72, 153, 0.7);
+    }
+  </style>
+</head>
+<body>
+  <div id="root"></div>
+  
+  <script type="text/babel">
+    /**
+     * =========================================================================
+     * EXECUTIVE TRAVEL PACKING COMPANION - React Application
+     * =========================================================================
+     */
+    
+    const { useState, useCallback } = React;
+    
+    // =========================================================================
+    // CONFIGURATION DATA
+    // =========================================================================
+    
+    /**
+     * Cities commonly visited with temperature profiles and laundry availability.
+     * Laundry availability affects underwear quantity calculations.
+     */
+    const CITIES = [
+      { name: 'New York City', temp: 'varies', laundry: false },
+      { name: 'London', temp: 'cool', laundry: true },
+      { name: 'Washington DC', temp: 'varies', laundry: false },
+      { name: 'San Francisco', temp: 'cool', laundry: true },
+      { name: 'San Diego', temp: 'mild', laundry: false },
+      { name: 'Los Angeles', temp: 'mild', laundry: false },
+      { name: 'Brussels', temp: 'cool', laundry: false },
+      { name: 'Paris', temp: 'cool', laundry: true },
+      { name: 'Chicago', temp: 'varies', laundry: false },
+      { name: 'Boston', temp: 'cool', laundry: false },
+      { name: 'Seattle', temp: 'cool', laundry: true },
+      { name: 'Austin', temp: 'warm', laundry: false },
+      { name: 'Miami', temp: 'warm', laundry: false },
+      { name: 'Toronto', temp: 'cool', laundry: true },
+      { name: 'Singapore', temp: 'warm', laundry: true },
+      { name: 'Tokyo', temp: 'varies', laundry: true },
+    ];
+    
+    /**
+     * Event types that can be scheduled at each destination.
+     * Each event type influences different clothing categories.
+     */
+    const EVENT_TYPES = [
+      { id: 'client', label: 'Client Meetings', icon: '💼' },
+      { id: 'presentation', label: 'Presentations', icon: '🎤' },
+      { id: 'bizDinner', label: 'Business Dinners', icon: '🍽️' },
+      { id: 'formal', label: 'Formal Events (Gala)', icon: '✨' },
+      { id: 'niceDinner', label: 'Nice Dinner/Concert', icon: '🎵' },
+      { id: 'networking', label: 'Networking Events', icon: '🤝' },
+      { id: 'casual', label: 'Casual Meetings', icon: '☕' },
+      { id: 'weekend', label: 'Weekend/Leisure', icon: '🌤️' },
+      { id: 'workout', label: 'Workout Sessions', icon: '🏋️' },
+      { id: 'hiking', label: 'Hiking/Outdoor', icon: '🥾' },
+    ];
+    
+    // =========================================================================
+    // UTILITY FUNCTIONS
+    // =========================================================================
+    
+    /**
+     * Calculate the number of days between two dates (inclusive).
+     */
+    function calculateDays(startDate, endDate) {
+      if (!startDate || !endDate) return 0;
+      const msPerDay = 86400000;
+      const diff = new Date(endDate) - new Date(startDate);
+      return Math.max(1, Math.ceil(diff / msPerDay) + 1);
+    }
+    
+    /**
+     * Generate export text file content from packing list.
+     */
+    function generateExportText(destinations, packingList) {
+      const totalDays = destinations.reduce((sum, d) => sum + d.days, 0);
+      const cityList = destinations.map(d => d.city).join(' → ');
+      
+      let text = '✈️ EXECUTIVE TRAVEL PACKING LIST\n';
+      text += '='.repeat(50) + '\n';
+      text += `Trip: ${cityList}\n`;
+      text += `Duration: ${totalDays} days\n`;
+      text += `Generated: ${new Date().toLocaleDateString()}\n`;
+      text += '='.repeat(50) + '\n\n';
+      
+      // Group items by category
+      const groups = {};
+      packingList.forEach(item => {
+        if (!groups[item.category]) groups[item.category] = [];
+        groups[item.category].push(item);
+      });
+      
+      // Write each category
+      Object.keys(groups).forEach(category => {
+        text += `${category.toUpperCase()}\n`;
+        text += '-'.repeat(40) + '\n';
+        groups[category].forEach(item => {
+          const checkbox = item.packed ? '☑' : '☐';
+          const qty = item.quantity > 1 ? ` (×${item.quantity})` : '';
+          text += `${checkbox} ${item.item}${qty}\n`;
+        });
+        text += '\n';
+      });
+      
+      text += '='.repeat(50) + '\n';
+      text += 'Target carry-on weight: 22-28 lbs\n';
+      text += 'Tip: 2 blazers + 4 blouses + 2 trousers + 1 skirt = 16+ outfits\n';
+      
+      return text;
+    }
+    
+    // =========================================================================
+    // PACKING LIST GENERATOR
+    // =========================================================================
+    
+    /**
+     * Generate smart packing recommendations based on itinerary.
+     * Returns { items: [], notes: [] }
+     */
+    function generatePackingRecommendations(destinations) {
+      const notes = [];
+      const items = [];
+      
+      // Calculate totals
+      const totalDays = destinations.reduce((sum, d) => sum + d.days, 0);
+      const laundryStops = destinations.filter(d => 
+        CITIES.find(c => c.name === d.city)?.laundry
+      );
+      const hasLaundry = laundryStops.length > 0;
+      const isCool = destinations.some(d => 
+        CITIES.find(c => c.name === d.city)?.temp === 'cool'
+      );
+      
+      // Aggregate events across all destinations
+      const totalEvents = {};
+      destinations.forEach(dest => {
+        Object.entries(dest.events || {}).forEach(([eventId, count]) => {
+          totalEvents[eventId] = (totalEvents[eventId] || 0) + count;
+        });
+      });
+      
+      // Extract event counts
+      const clientMeetings = totalEvents.client || 0;
+      const presentations = totalEvents.presentation || 0;
+      const businessDinners = totalEvents.bizDinner || 0;
+      const formalEvents = totalEvents.formal || 0;
+      const niceDinners = totalEvents.niceDinner || 0;
+      const networking = totalEvents.networking || 0;
+      const casualMeetings = totalEvents.casual || 0;
+      const weekendDays = totalEvents.weekend || 0;
+      const workouts = totalEvents.workout || 0;
+      const hikingDays = totalEvents.hiking || 0;
+      
+      // Derived counts
+      const businessDays = clientMeetings + presentations + businessDinners + networking;
+      const clientFacingDays = clientMeetings + presentations + businessDinners;
+      const casualDays = casualMeetings + weekendDays + destinations.length; // +travel days
+      
+      // Add summary notes
+      notes.push(`📅 ${totalDays} days across ${destinations.length} cities`);
+      if (hasLaundry) {
+        notes.push(`🧺 Laundry available: ${laundryStops.map(d => d.city).join(', ')}`);
+      }
+      
+      // =====================================================================
+      // ESSENTIALS
+      // =====================================================================
+      
+      // Underwear: 1 per day, reduced if laundry available
+      let underwearCount = totalDays;
+      if (hasLaundry && totalDays > 5) {
+        underwearCount = Math.min(totalDays, 6);
+        notes.push(`👙 Underwear: ${underwearCount} (laundry mid-trip)`);
+      } else {
+        notes.push(`👙 Underwear: ${underwearCount} (1 per day)`);
+      }
+      items.push({ 
+        item: 'Underwear', 
+        category: 'Essentials', 
+        weight: 0.2, 
+        quantity: underwearCount, 
+        tip: '1 per day, no reuse between cities' 
+      });
+      
+      items.push({ 
+        item: 'Bras (including 1 strapless)', 
+        category: 'Essentials', 
+        weight: 0.3, 
+        quantity: 3, 
+        tip: 'Rotate and wash as needed' 
+      });
+      
+      if (businessDays > 0 || formalEvents > 0) {
+        items.push({ 
+          item: 'Hosiery/tights', 
+          category: 'Essentials', 
+          weight: 0.2, 
+          quantity: Math.min(businessDays + formalEvents, 4), 
+          tip: 'For dresses and skirts' 
+        });
+      }
+      
+      // =====================================================================
+      // BLAZERS & JACKETS
+      // =====================================================================
+      
+      if (businessDays > 0) {
+        // Calculate max business days in any single city (for reuse logic)
+        const maxBizInOneCity = Math.max(...destinations.map(d => 
+          (d.events?.client || 0) + 
+          (d.events?.presentation || 0) + 
+          (d.events?.bizDinner || 0) + 
+          (d.events?.networking || 0)
+        ));
+        
+        const blazerCount = maxBizInOneCity <= 2 ? 1 : 2;
+        notes.push(`🧥 Blazers: ${blazerCount} (${maxBizInOneCity} business days in busiest city)`);
+        
+        items.push({ 
+          item: 'Tailored blazer (neutral color)', 
+          category: 'Blazers & Jackets', 
+          weight: 1.8, 
+          quantity: 1, 
+          tip: 'Pairs with all bottoms and dresses' 
+        });
+        
+        if (blazerCount > 1) {
+          items.push({ 
+            item: 'Second blazer (contrast color)', 
+            category: 'Blazers & Jackets', 
+            weight: 1.8, 
+            quantity: 1, 
+            tip: 'Creates variety for longer stays in one city' 
+          });
+        }
+      }
+      
+      if (casualMeetings + weekendDays > 0) {
+        items.push({ 
+          item: 'Cardigan or soft blazer', 
+          category: 'Blazers & Jackets', 
+          weight: 0.9, 
+          quantity: 1, 
+          tip: 'Casual layering, also adds business variety' 
+        });
+      }
+      
+      // =====================================================================
+      // TOPS & BLOUSES
+      // =====================================================================
+      
+      if (clientFacingDays > 0) {
+        // Need fresh blouse for each client-facing day in same city
+        // But can reuse across different cities
+        const maxClientInOneCity = Math.max(...destinations.map(d => 
+          (d.events?.client || 0) + 
+          (d.events?.presentation || 0) + 
+          (d.events?.bizDinner || 0)
+        ), 0);
+        
+        const blouseCount = Math.max(2, Math.min(maxClientInOneCity, 4));
+        notes.push(`👔 Blouses: ${blouseCount} (${maxClientInOneCity} client-facing days in busiest city)`);
+        
+        items.push({ 
+          item: 'Professional blouses (silk/quality)', 
+          category: 'Tops & Blouses', 
+          weight: 0.4, 
+          quantity: blouseCount, 
+          tip: `${blouseCount} colors × 2 blazers = ${blouseCount * 2}+ outfit combinations` 
+        });
+      }
+      
+      if (businessDays > 3) {
+        items.push({ 
+          item: 'Shells/camisoles for layering', 
+          category: 'Tops & Blouses', 
+          weight: 0.3, 
+          quantity: 2, 
+          tip: 'Under blazers = extra outfits, can double as evening tops' 
+        });
+      }
+      
+      if (niceDinners > 0) {
+        items.push({ 
+          item: 'Stylish evening top', 
+          category: 'Tops & Blouses', 
+          weight: 0.4, 
+          quantity: Math.min(niceDinners, 2), 
+          tip: 'For nice dinners and concerts - elevated but not formal' 
+        });
+      }
+      
+      if (casualDays > 0) {
+        items.push({ 
+          item: 'Casual button-down or chambray', 
+          category: 'Tops & Blouses', 
+          weight: 0.4, 
+          quantity: 1, 
+          tip: 'Business casual and weekend versatility' 
+        });
+        items.push({ 
+          item: 'Quality tees', 
+          category: 'Tops & Blouses', 
+          weight: 0.3, 
+          quantity: Math.min(Math.ceil(casualDays / 2), 3), 
+          tip: 'Casual days, rewearable' 
+        });
+      }
+      
+      if (isCool) {
+        items.push({ 
+          item: 'Turtleneck or mockneck', 
+          category: 'Tops & Blouses', 
+          weight: 0.5, 
+          quantity: 1, 
+          tip: 'Chic alternative to blouses, works with blazers' 
+        });
+      }
+      
+      // =====================================================================
+      // BOTTOMS
+      // =====================================================================
+      
+      if (businessDays > 0) {
+        // Trousers are rewearable (2-3 times each)
+        const trouserCount = Math.max(1, Math.min(Math.ceil(businessDays / 3), 3));
+        notes.push(`👖 Trousers: ${trouserCount} (${businessDays} business days ÷ 3 wears each)`);
+        
+        items.push({ 
+          item: 'Tailored trousers (neutral)', 
+          category: 'Bottoms', 
+          weight: 0.9, 
+          quantity: trouserCount, 
+          tip: `Rewear 2-3x each = ${trouserCount * 3} days covered` 
+        });
+      }
+      
+      if (businessDays > 2) {
+        items.push({ 
+          item: 'Skirt (knee-length)', 
+          category: 'Bottoms', 
+          weight: 0.6, 
+          quantity: 1, 
+          tip: 'Adds variety to trouser rotation' 
+        });
+      }
+      
+      if (casualMeetings + weekendDays + niceDinners > 0) {
+        items.push({ 
+          item: 'Dark jeans or chinos', 
+          category: 'Bottoms', 
+          weight: 0.9, 
+          quantity: 1, 
+          tip: 'Dress up with blazer, down with tee' 
+        });
+      }
+      
+      if (workouts > 0) {
+        items.push({ 
+          item: 'Athletic leggings', 
+          category: 'Bottoms', 
+          weight: 0.4, 
+          quantity: workouts > 3 ? 2 : 1, 
+          tip: 'Gym and active wear' 
+        });
+      }
+      
+      // =====================================================================
+      // DRESSES
+      // =====================================================================
+      
+      if (businessDays > 0) {
+        items.push({ 
+          item: 'Sheath or wrap dress', 
+          category: 'Dresses', 
+          weight: 0.8, 
+          quantity: 1, 
+          tip: 'With or without blazer = 2 complete looks' 
+        });
+      }
+      
+      if (formalEvents > 0) {
+        const formalDressCount = formalEvents > 2 ? 2 : 1;
+        notes.push(`👗 Cocktail dress: ${formalDressCount} for ${formalEvents} formal event(s)`);
+        items.push({ 
+          item: 'Cocktail/formal dress', 
+          category: 'Dresses', 
+          weight: 0.7, 
+          quantity: formalDressCount, 
+          tip: formalEvents > 2 ? 'Multiple formal events need options' : 'Elegant evening option' 
+        });
+      }
+      
+      if (niceDinners > 0 && formalEvents === 0) {
+        items.push({ 
+          item: 'Stylish dress (dinner/concert)', 
+          category: 'Dresses', 
+          weight: 0.7, 
+          quantity: 1, 
+          tip: 'Elevated but not black tie' 
+        });
+      }
+      
+      // =====================================================================
+      // SHOES
+      // =====================================================================
+      
+      if (businessDays > 0 || formalEvents > 0) {
+        items.push({ 
+          item: 'Pumps or heeled loafers', 
+          category: 'Shoes', 
+          weight: 1.8, 
+          quantity: 1, 
+          tip: 'All professional and formal looks' 
+        });
+      }
+      
+      items.push({ 
+        item: 'Comfortable flats', 
+        category: 'Shoes', 
+        weight: 1.2, 
+        quantity: 1, 
+        tip: 'Travel days, walking, casual - workhorse shoe' 
+      });
+      
+      if (isCool) {
+        items.push({ 
+          item: 'Ankle boots', 
+          category: 'Shoes', 
+          weight: 2.0, 
+          quantity: 1, 
+          tip: 'Versatile for business and casual in cool weather' 
+        });
+      }
+      
+      if (weekendDays > 0 || casualMeetings > 0) {
+        items.push({ 
+          item: 'Premium sneakers', 
+          category: 'Shoes', 
+          weight: 1.5, 
+          quantity: 1, 
+          tip: 'Weekend exploring, modern casual' 
+        });
+      }
+      
+      if (workouts > 0 || hikingDays > 0) {
+        items.push({ 
+          item: 'Athletic/hiking shoes', 
+          category: 'Shoes', 
+          weight: 1.6, 
+          quantity: 1, 
+          tip: 'Fitness activities' 
+        });
+      }
+      
+      // =====================================================================
+      // OUTERWEAR & SWEATERS
+      // =====================================================================
+      
+      if (isCool) {
+        items.push({ 
+          item: 'Trench coat or wool coat', 
+          category: 'Outerwear', 
+          weight: 2.5, 
+          quantity: 1, 
+          tip: 'Professional, works over everything' 
+        });
+      } else {
+        items.push({ 
+          item: 'Lightweight jacket', 
+          category: 'Outerwear', 
+          weight: 1.0, 
+          quantity: 1, 
+          tip: 'Layering for variable weather' 
+        });
+      }
+      
+      if (isCool || totalDays > 5) {
+        items.push({ 
+          item: 'Cashmere or merino sweater', 
+          category: 'Sweaters', 
+          weight: 0.8, 
+          quantity: 1, 
+          tip: 'Elegant layer for business or weekend' 
+        });
+      }
+      
+      // =====================================================================
+      // ACTIVEWEAR
+      // =====================================================================
+      
+      if (workouts > 0) {
+        const workoutTops = Math.min(workouts, 3);
+        notes.push(`💪 Workout: ${workoutTops} tops for ${workouts} sessions`);
+        items.push({ 
+          item: 'Workout tops', 
+          category: 'Active', 
+          weight: 0.3, 
+          quantity: workoutTops, 
+          tip: `${workoutTops} for ${workouts} sessions` 
+        });
+        items.push({ 
+          item: 'Sports bras', 
+          category: 'Active', 
+          weight: 0.2, 
+          quantity: Math.min(workouts, 2), 
+          tip: 'Rotate between sessions' 
+        });
+      }
+      
+      if (hikingDays > 0) {
+        items.push({ 
+          item: 'Hiking/outdoor pants', 
+          category: 'Active', 
+          weight: 0.8, 
+          quantity: 1, 
+          tip: 'Technical outdoor wear' 
+        });
+        items.push({ 
+          item: 'Foldable daypack', 
+          category: 'Active', 
+          weight: 0.5, 
+          quantity: 1, 
+          tip: 'For excursions and day trips' 
+        });
+      }
+      
+      // =====================================================================
+      // ACCESSORIES
+      // =====================================================================
+      
+      if (businessDays > 0 || formalEvents > 0 || niceDinners > 0) {
+        items.push({ 
+          item: 'Statement jewelry (2-3 pieces)', 
+          category: 'Accessories', 
+          weight: 0.2, 
+          quantity: 1, 
+          tip: 'Transform simple outfits instantly' 
+        });
+      }
+      
+      items.push({ 
+        item: 'Scarf', 
+        category: 'Accessories', 
+        weight: 0.3, 
+        quantity: 1, 
+        tip: 'Color pop, warmth, airplane comfort' 
+      });
+      
+      items.push({ 
+        item: 'Belt', 
+        category: 'Accessories', 
+        weight: 0.3, 
+        quantity: 1, 
+        tip: 'Defines waist, polishes look' 
+      });
+      
+      if (formalEvents > 0 || niceDinners > 0) {
+        items.push({ 
+          item: 'Evening clutch', 
+          category: 'Accessories', 
+          weight: 0.5, 
+          quantity: 1, 
+          tip: 'For formal events and nice dinners' 
+        });
+      }
+      
+      // =====================================================================
+      // MORE ESSENTIALS
+      // =====================================================================
+      
+      items.push({ 
+        item: 'Sleepwear', 
+        category: 'Essentials', 
+        weight: 0.4, 
+        quantity: 1, 
+        tip: 'Lightweight, packable' 
+      });
+      
+      items.push({ 
+        item: 'Toiletry kit (TSA-compliant)', 
+        category: 'Essentials', 
+        weight: 1.0, 
+        quantity: 1, 
+        tip: hasLaundry ? 'Can replenish mid-trip' : 'Travel sizes' 
+      });
+      
+      items.push({ 
+        item: 'Tech organizer', 
+        category: 'Essentials', 
+        weight: 0.8, 
+        quantity: 1, 
+        tip: 'Cables, chargers, adapters' 
+      });
+      
+      items.push({ 
+        item: 'Packing cubes', 
+        category: 'Essentials', 
+        weight: 0.5, 
+        quantity: 1, 
+        tip: 'Organization and compression' 
+      });
+      
+      return { items, notes };
+    }
+    
+    // =========================================================================
+    // MAIN APPLICATION COMPONENT
+    // =========================================================================
+    
+    function App() {
+      // State
+      const [destinations, setDestinations] = useState([]);
+      const [packingList, setPackingList] = useState([]);
+      const [showForm, setShowForm] = useState(false);
+      const [notes, setNotes] = useState([]);
+      const [newDest, setNewDest] = useState({ 
+        city: '', 
+        startDate: '', 
+        endDate: '', 
+        events: {} 
+      });
+      
+      // =======================================================================
+      // EVENT HANDLERS
+      // =======================================================================
+      
+      /**
+       * Reset all state to start fresh.
+       */
+      const handleReset = useCallback(() => {
+        if (window.confirm('Clear everything and start a new trip?')) {
+          setDestinations([]);
+          setPackingList([]);
+          setNotes([]);
+          setNewDest({ city: '', startDate: '', endDate: '', events: {} });
+          setShowForm(false);
+        }
+      }, []);
+      
+      /**
+       * Export packing list to downloadable text file.
+       */
+      const handleExport = useCallback(() => {
+        if (packingList.length === 0) {
+          alert('Generate a packing list first!');
+          return;
+        }
+        
+        const text = generateExportText(destinations, packingList);
+        const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = `packing-list-${new Date().toISOString().slice(0, 10)}.txt`;
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        URL.revokeObjectURL(url);
+      }, [destinations, packingList]);
+      
+      /**
+       * Add a new destination to the itinerary.
+       */
+      const handleAddDestination = useCallback(() => {
+        if (newDest.city && newDest.startDate && newDest.endDate) {
+          const days = calculateDays(newDest.startDate, newDest.endDate);
+          setDestinations(prev => [...prev, { ...newDest, id: Date.now(), days }]);
+          setNewDest({ city: '', startDate: '', endDate: '', events: {} });
+          setShowForm(false);
+        }
+      }, [newDest]);
+      
+      /**
+       * Remove a destination from the itinerary.
+       */
+      const handleRemoveDestination = useCallback((id) => {
+        setDestinations(prev => prev.filter(d => d.id !== id));
+        setPackingList([]);
+        setNotes([]);
+      }, []);
+      
+      /**
+       * Update event count for new destination.
+       */
+      const handleUpdateEvent = useCallback((eventId, value) => {
+        setNewDest(prev => ({
+          ...prev,
+          events: { ...prev.events, [eventId]: Math.max(0, parseInt(value) || 0) }
+        }));
+      }, []);
+      
+      /**
+       * Generate packing list from itinerary.
+       */
+      const handleGenerate = useCallback(() => {
+        const { items, notes: generatedNotes } = generatePackingRecommendations(destinations);
+        setPackingList(items.map((item, i) => ({ 
+          ...item, 
+          id: Date.now() + i, 
+          packed: false 
+        })));
+        setNotes(generatedNotes);
+      }, [destinations]);
+      
+      /**
+       * Toggle packed status for an item.
+       */
+      const handleTogglePacked = useCallback((id) => {
+        setPackingList(prev => 
+          prev.map(item => item.id === id ? { ...item, packed: !item.packed } : item)
+        );
+      }, []);
+      
+      // =======================================================================
+      // COMPUTED VALUES
+      // =======================================================================
+      
+      const packedItems = packingList.filter(x => x.packed);
+      const packedWeight = packedItems.reduce((sum, x) => sum + x.weight * x.quantity, 0).toFixed(1);
+      const packedCount = packedItems.length;
+      const totalDays = destinations.reduce((sum, d) => sum + d.days, 0);
+      
+      // Weight status
+      let weightColor = '#34d399'; // green
+      let weightMsg = '✓ Under Target';
+      if (packedWeight > 28) {
+        weightColor = '#f87171'; // red
+        weightMsg = '⚠ Over Target';
+      } else if (packedWeight > 22) {
+        weightColor = '#ec4899'; // magenta
+        weightMsg = '● On Target';
+      }
+      
+      // Group items by category for display
+      const groupedItems = {};
+      packingList.forEach(item => {
+        if (!groupedItems[item.category]) groupedItems[item.category] = [];
+        groupedItems[item.category].push(item);
+      });
+      
+      // =======================================================================
+      // RENDER
+      // =======================================================================
+      
+      return (
+        <div style={{ 
+          minHeight: '100vh', 
+          padding: 16, 
+          background: 'linear-gradient(135deg, #0f172a, #1e293b)', 
+          color: '#e2e8f0' 
+        }}>
+          
+          {/* Header */}
+          <header style={{ 
+            textAlign: 'center', 
+            marginBottom: 20, 
+            paddingBottom: 12, 
+            borderBottom: '2px solid rgba(236, 72, 153, 0.3)' 
+          }}>
+            <h1 style={{ 
+              fontSize: 24, 
+              fontWeight: 'bold', 
+              color: '#ec4899', 
+              marginBottom: 4 
+            }}>
+              ✈️ Executive Travel Companion
+            </h1>
+            <p style={{ fontSize: 12, color: '#9ca3af' }}>
+              Smart packing with mix-and-match math
+            </p>
+          </header>
+          
+          {/* Main Grid */}
+          <div style={{ 
+            display: 'grid', 
+            gridTemplateColumns: 'repeat(auto-fit, minmax(350px, 1fr))', 
+            gap: 16, 
+            maxWidth: 1200, 
+            margin: '0 auto' 
+          }}>
+            
+            {/* ============================================================= */}
+            {/* LEFT PANEL - Itinerary Builder */}
+            {/* ============================================================= */}
+            <div style={{ 
+              background: 'rgba(30, 41, 59, 0.7)', 
+              border: '1px solid rgba(71, 85, 105, 0.5)', 
+              borderRadius: 12, 
+              padding: 16 
+            }}>
+              
+              {/* Panel Header */}
+              <div style={{ 
+                display: 'flex', 
+                justifyContent: 'space-between', 
+                alignItems: 'center', 
+                marginBottom: 12 
+              }}>
+                <h2 style={{ fontSize: 16, fontWeight: 600, color: 'white' }}>
+                  📍 Itinerary
+                </h2>
+                <div style={{ display: 'flex', gap: 8 }}>
+                  <button 
+                    onClick={handleReset}
+                    style={{ 
+                      padding: '6px 12px', 
+                      borderRadius: 8, 
+                      fontWeight: 600, 
+                      fontSize: 14, 
+                      color: 'white', 
+                      background: 'rgba(239, 68, 68, 0.3)', 
+                      border: '1px solid rgba(239, 68, 68, 0.5)' 
+                    }}
+                  >
+                    🔄 Reset
+                  </button>
+                  <button 
+                    onClick={() => setShowForm(!showForm)}
+                    style={{ 
+                      padding: '6px 12px', 
+                      borderRadius: 8, 
+                      fontWeight: 600, 
+                      fontSize: 14, 
+                      color: 'white', 
+                      background: 'linear-gradient(135deg, #ec4899, #db2777)', 
+                      border: 'none' 
+                    }}
+                  >
+                    {showForm ? '✕ Close' : '+ Add Stop'}
+                  </button>
+                </div>
+              </div>
+              
+              {/* Add Destination Form */}
+              {showForm && (
+                <div style={{ 
+                  marginBottom: 12, 
+                  padding: 12, 
+                  borderRadius: 8, 
+                  background: 'rgba(15, 23, 42, 0.8)', 
+                  border: '1px solid rgba(71, 85, 105, 0.5)' 
+                }}>
+                  {/* City Select */}
+                  <select 
+                    value={newDest.city} 
+                    onChange={e => setNewDest({ ...newDest, city: e.target.value })}
+                    style={{ 
+                      width: '100%', 
+                      padding: 8, 
+                      marginBottom: 8, 
+                      borderRadius: 6, 
+                      color: 'white', 
+                      background: 'rgba(30, 41, 59, 0.9)', 
+                      border: '1px solid rgba(71, 85, 105, 0.6)', 
+                      fontSize: 14 
+                    }}
+                  >
+                    <option value="">Select city...</option>
+                    {CITIES.map(c => (
+                      <option key={c.name} value={c.name}>
+                        {c.name} {c.laundry ? '🧺' : ''}
+                      </option>
+                    ))}
+                  </select>
+                  
+                  {/* Date Inputs */}
+                  <div style={{ 
+                    display: 'grid', 
+                    gridTemplateColumns: '1fr 1fr', 
+                    gap: 8, 
+                    marginBottom: 12 
+                  }}>
+                    <input 
+                      type="date" 
+                      value={newDest.startDate} 
+                      onChange={e => setNewDest({ ...newDest, startDate: e.target.value })}
+                      placeholder="Start date"
+                      style={{ 
+                        padding: 8, 
+                        borderRadius: 6, 
+                        color: 'white', 
+                        background: 'rgba(30, 41, 59, 0.9)', 
+                        border: '1px solid rgba(71, 85, 105, 0.6)', 
+                        fontSize: 14 
+                      }} 
+                    />
+                    <input 
+                      type="date" 
+                      value={newDest.endDate} 
+                      onChange={e => setNewDest({ ...newDest, endDate: e.target.value })}
+                      placeholder="End date"
+                      style={{ 
+                        padding: 8, 
+                        borderRadius: 6, 
+                        color: 'white', 
+                        background: 'rgba(30, 41, 59, 0.9)', 
+                        border: '1px solid rgba(71, 85, 105, 0.6)', 
+                        fontSize: 14 
+                      }} 
+                    />
+                  </div>
+                  
+                  {/* Events Grid */}
+                  <p style={{ fontSize: 12, color: '#9ca3af', marginBottom: 8 }}>
+                    How many of each event at this stop?
+                  </p>
+                  <div style={{ 
+                    display: 'grid', 
+                    gridTemplateColumns: '1fr 1fr', 
+                    gap: 6, 
+                    marginBottom: 12 
+                  }}>
+                    {EVENT_TYPES.map(ev => (
+                      <div 
+                        key={ev.id} 
+                        style={{ 
+                          display: 'flex', 
+                          alignItems: 'center', 
+                          gap: 6, 
+                          padding: 6, 
+                          borderRadius: 6, 
+                          background: 'rgba(30, 41, 59, 0.6)', 
+                          fontSize: 12 
+                        }}
+                      >
+                        <span>{ev.icon}</span>
+                        <span style={{ 
+                          flex: 1, 
+                          color: '#d1d5db', 
+                          overflow: 'hidden', 
+                          textOverflow: 'ellipsis', 
+                          whiteSpace: 'nowrap' 
+                        }}>
+                          {ev.label}
+                        </span>
+                        <input 
+                          type="number" 
+                          min="0" 
+                          max="10" 
+                          value={newDest.events[ev.id] || 0} 
+                          onChange={e => handleUpdateEvent(ev.id, e.target.value)}
+                          style={{ 
+                            width: 40, 
+                            padding: 4, 
+                            borderRadius: 4, 
+                            textAlign: 'center', 
+                            color: 'white', 
+                            background: 'rgba(15, 23, 42, 0.8)', 
+                            border: '1px solid rgba(71, 85, 105, 0.6)', 
+                            fontSize: 12 
+                          }} 
+                        />
+                      </div>
+                    ))}
+                  </div>
+                  
+                  {/* Add Button */}
+                  <button 
+                    onClick={handleAddDestination} 
+                    disabled={!newDest.city || !newDest.startDate || !newDest.endDate}
+                    style={{ 
+                      width: '100%', 
+                      padding: 8, 
+                      borderRadius: 8, 
+                      fontWeight: 600, 
+                      fontSize: 14, 
+                      color: 'white', 
+                      background: 'linear-gradient(135deg, #ec4899, #db2777)', 
+                      border: 'none' 
+                    }}
+                  >
+                    Add Stop
+                  </button>
+                </div>
+              )}
+              
+              {/* Destinations List */}
+              {destinations.length === 0 ? (
+                <p style={{ 
+                  textAlign: 'center', 
+                  padding: '24px 0', 
+                  color: '#6b7280', 
+                  fontSize: 14 
+                }}>
+                  Add your first destination above!
+                </p>
+              ) : (
+                <div>
+                  {destinations.map((dest, index) => (
+                    <div 
+                      key={dest.id} 
+                      style={{ 
+                        padding: 12, 
+                        marginBottom: 8, 
+                        borderRadius: 8, 
+                        background: 'rgba(15, 23, 42, 0.6)', 
+                        border: '1px solid rgba(71, 85, 105, 0.4)' 
+                      }}
+                    >
+                      <div style={{ 
+                        display: 'flex', 
+                        justifyContent: 'space-between', 
+                        marginBottom: 4 
+                      }}>
+                        <div>
+                          <span style={{ fontSize: 12, color: '#6b7280' }}>
+                            #{index + 1}
+                          </span>
+                          <span style={{ 
+                            fontWeight: 600, 
+                            color: 'white', 
+                            marginLeft: 8 
+                          }}>
+                            {dest.city}
+                          </span>
+                          <span style={{ color: '#9ca3af', marginLeft: 8 }}>
+                            {dest.days} days
+                          </span>
+                        </div>
+                        <button 
+                          onClick={() => handleRemoveDestination(dest.id)}
+                          style={{ 
+                            background: 'none', 
+                            border: 'none', 
+                            color: '#f87171', 
+                            fontSize: 16 
+                          }}
+                        >
+                          ✕
+                        </button>
+                      </div>
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
+                        {Object.entries(dest.events || {})
+                          .filter(([, count]) => count > 0)
+                          .map(([eventId, count]) => {
+                            const ev = EVENT_TYPES.find(e => e.id === eventId);
+                            return (
+                              <span 
+                                key={eventId} 
+                                style={{ 
+                                  padding: '2px 6px', 
+                                  borderRadius: 4, 
+                                  fontSize: 12, 
+                                  background: 'rgba(236, 72, 153, 0.2)', 
+                                  color: '#f472b6' 
+                                }}
+                              >
+                                {ev?.icon} {count}
+                              </span>
+                            );
+                          })}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+              
+              {/* Summary & Generate Button */}
+              {destinations.length > 0 && (
+                <>
+                  <div style={{ 
+                    padding: 8, 
+                    marginBottom: 12, 
+                    borderRadius: 6, 
+                    textAlign: 'center', 
+                    background: 'rgba(15, 23, 42, 0.6)', 
+                    fontSize: 14 
+                  }}>
+                    <span style={{ fontWeight: 'bold', color: 'white' }}>
+                      {totalDays}
+                    </span>
+                    <span style={{ color: '#9ca3af' }}> days, </span>
+                    <span style={{ fontWeight: 'bold', color: 'white' }}>
+                      {destinations.length}
+                    </span>
+                    <span style={{ color: '#9ca3af' }}> cities</span>
+                  </div>
+                  <button 
+                    onClick={handleGenerate}
+                    style={{ 
+                      width: '100%', 
+                      padding: 12, 
+                      borderRadius: 8, 
+                      fontWeight: 'bold', 
+                      fontSize: 16, 
+                      color: 'white', 
+                      background: 'linear-gradient(135deg, #ec4899, #db2777)', 
+                      border: 'none' 
+                    }}
+                  >
+                    👗 Generate Packing List
+                  </button>
+                </>
+              )}
+            </div>
+            
+            {/* ============================================================= */}
+            {/* RIGHT PANEL - Packing List */}
+            {/* ============================================================= */}
+            <div style={{ 
+              background: 'rgba(30, 41, 59, 0.7)', 
+              border: '1px solid rgba(71, 85, 105, 0.5)', 
+              borderRadius: 12, 
+              padding: 16 
+            }}>
+              
+              {/* Panel Header */}
+              <div style={{ 
+                display: 'flex', 
+                justifyContent: 'space-between', 
+                alignItems: 'center', 
+                marginBottom: 12 
+              }}>
+                <h2 style={{ fontSize: 16, fontWeight: 600, color: 'white' }}>
+                  📦 Packing List
+                </h2>
+                <button 
+                  onClick={handleExport}
+                  disabled={packingList.length === 0}
+                  style={{ 
+                    padding: '6px 12px', 
+                    borderRadius: 8, 
+                    fontWeight: 600, 
+                    fontSize: 14, 
+                    color: 'white', 
+                    background: 'rgba(16, 185, 129, 0.3)', 
+                    border: '1px solid rgba(16, 185, 129, 0.5)' 
+                  }}
+                >
+                  📥 Export
+                </button>
+              </div>
+              
+              {/* Calculation Notes */}
+              {notes.length > 0 && (
+                <div style={{ 
+                  padding: 8, 
+                  marginBottom: 12, 
+                  borderRadius: 8, 
+                  fontSize: 12, 
+                  background: 'rgba(236, 72, 153, 0.1)', 
+                  border: '1px solid rgba(236, 72, 153, 0.3)' 
+                }}>
+                  <p style={{ 
+                    fontWeight: 600, 
+                    color: '#f9a8d4', 
+                    marginBottom: 4 
+                  }}>
+                    🧮 The Math:
+                  </p>
+                  {notes.map((note, i) => (
+                    <p key={i} style={{ color: '#d1d5db' }}>{note}</p>
+                  ))}
+                </div>
+              )}
+              
+              {/* Stats Bar */}
+              {packingList.length > 0 && (
+                <div style={{ 
+                  display: 'grid', 
+                  gridTemplateColumns: '1fr 1fr 1fr', 
+                  gap: 8, 
+                  padding: 12, 
+                  marginBottom: 12, 
+                  borderRadius: 8, 
+                  background: 'rgba(15, 23, 42, 0.8)' 
+                }}>
+                  <div style={{ textAlign: 'center' }}>
+                    <div style={{ fontSize: 20, fontWeight: 'bold', color: 'white' }}>
+                      {packedCount}/{packingList.length}
+                    </div>
+                    <div style={{ fontSize: 12, color: '#9ca3af' }}>Packed</div>
+                  </div>
+                  <div style={{ textAlign: 'center' }}>
+                    <div style={{ fontSize: 20, fontWeight: 'bold', color: weightColor }}>
+                      {packedWeight}
+                    </div>
+                    <div style={{ fontSize: 12, color: '#9ca3af' }}>Lbs</div>
+                  </div>
+                  <div style={{ textAlign: 'center' }}>
+                    <div style={{ fontSize: 14, fontWeight: 'bold', color: weightColor }}>
+                      {weightMsg}
+                    </div>
+                    <div style={{ fontSize: 12, color: '#9ca3af' }}>22-28 lbs</div>
+                  </div>
+                </div>
+              )}
+              
+              {/* Items List */}
+              {packingList.length === 0 ? (
+                <p style={{ 
+                  textAlign: 'center', 
+                  padding: '24px 0', 
+                  color: '#6b7280', 
+                  fontSize: 14 
+                }}>
+                  Build your itinerary first, then generate your list!
+                </p>
+              ) : (
+                <div style={{ maxHeight: 450, overflowY: 'auto', paddingRight: 4 }}>
+                  {Object.entries(groupedItems).map(([category, items]) => (
+                    <div key={category} style={{ marginBottom: 12 }}>
+                      <h3 style={{ 
+                        fontSize: 12, 
+                        fontWeight: 'bold', 
+                        color: '#9ca3af', 
+                        textTransform: 'uppercase', 
+                        borderBottom: '1px solid #374151', 
+                        paddingBottom: 4, 
+                        marginBottom: 8 
+                      }}>
+                        {category}
+                      </h3>
+                      {items.map(item => (
+                        <div 
+                          key={item.id} 
+                          onClick={() => handleTogglePacked(item.id)}
+                          style={{ 
+                            padding: 8, 
+                            marginBottom: 6, 
+                            borderRadius: 8, 
+                            cursor: 'pointer',
+                            background: item.packed 
+                              ? 'rgba(236, 72, 153, 0.15)' 
+                              : 'rgba(15, 23, 42, 0.6)', 
+                            border: item.packed 
+                              ? '1px solid rgba(236, 72, 153, 0.4)' 
+                              : '1px solid rgba(51, 65, 85, 0.5)' 
+                          }}
+                        >
+                          <div style={{ 
+                            display: 'flex', 
+                            alignItems: 'flex-start', 
+                            gap: 8 
+                          }}>
+                            {/* Checkbox */}
+                            <div style={{ 
+                              width: 16, 
+                              height: 16, 
+                              borderRadius: '50%', 
+                              border: '2px solid', 
+                              borderColor: item.packed ? '#ec4899' : '#64748b', 
+                              background: item.packed ? '#ec4899' : 'transparent', 
+                              display: 'flex', 
+                              alignItems: 'center', 
+                              justifyContent: 'center', 
+                              flexShrink: 0, 
+                              marginTop: 2 
+                            }}>
+                              {item.packed && (
+                                <span style={{ color: 'white', fontSize: 10 }}>✓</span>
+                              )}
+                            </div>
+                            
+                            {/* Item Details */}
+                            <div style={{ flex: 1 }}>
+                              <div style={{ 
+                                color: item.packed ? '#6b7280' : '#e5e7eb', 
+                                textDecoration: item.packed ? 'line-through' : 'none', 
+                                fontSize: 14 
+                              }}>
+                                {item.item}
+                                {item.quantity > 1 && (
+                                  <span style={{ 
+                                    color: '#f472b6', 
+                                    fontWeight: 600 
+                                  }}>
+                                    {' '}×{item.quantity}
+                                  </span>
+                                )}
+                              </div>
+                              <div style={{ 
+                                fontSize: 12, 
+                                color: '#6b7280', 
+                                fontStyle: 'italic' 
+                              }}>
+                                💡 {item.tip}
+                              </div>
+                            </div>
+                            
+                            {/* Weight */}
+                            <span style={{ fontSize: 12, color: '#6b7280' }}>
+                              {(item.weight * item.quantity).toFixed(1)} lb
+                            </span>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+          
+          {/* Footer */}
+          <footer style={{ 
+            textAlign: 'center', 
+            marginTop: 16, 
+            paddingTop: 12, 
+            fontSize: 12, 
+            color: '#6b7280', 
+            borderTop: '1px solid rgba(71, 85, 105, 0.4)' 
+          }}>
+            💡 Pro tip: 2 blazers + 4 blouses + 2 trousers + 1 skirt = 16+ professional outfits
+          </footer>
+        </div>
+      );
+    }
+    
+    // =========================================================================
+    // MOUNT APPLICATION
+    // =========================================================================
+    
+    ReactDOM.createRoot(document.getElementById('root')).render(<App />);
+  </script>
+</body>
+</html>
